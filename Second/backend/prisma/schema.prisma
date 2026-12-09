@@ -1,0 +1,529 @@
+// Prisma Schema for Evaluation Portal & LMS - Phase 1
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+model AssessmentCourseOutcome {
+  id              String               @id @default(uuid())
+  assessmentId    String
+  assessment      AssessmentComponent  @relation(fields: [assessmentId], references: [id], onDelete: Cascade)
+  courseOutcomeId String
+  courseOutcome   CourseOutcome        @relation(fields: [courseOutcomeId], references: [id], onDelete: Cascade)
+
+  @@unique([assessmentId, courseOutcomeId])
+}
+
+model PracticalExperiment {
+  id               String         @id @default(uuid())
+  teachingSchemeId String
+  teachingScheme   TeachingScheme @relation(fields: [teachingSchemeId], references: [id], onDelete: Cascade)
+  experimentNumber Int
+  title            String
+  description      String         @db.Text
+  contactHours     Float
+  orderIndex       Int            @default(1)
+  courseOutcomeLinks ExperimentCourseOutcome[]
+  createdAt        DateTime       @default(now())
+  updatedAt        DateTime       @updatedAt
+
+  @@unique([teachingSchemeId, experimentNumber])
+}
+
+model ExperimentCourseOutcome {
+  id                 String              @id @default(uuid())
+  experimentId       String
+  experiment         PracticalExperiment @relation(fields: [experimentId], references: [id], onDelete: Cascade)
+  courseOutcomeId    String
+  courseOutcome      CourseOutcome       @relation(fields: [courseOutcomeId], references: [id], onDelete: Cascade)
+
+  @@unique([experimentId, courseOutcomeId])
+}
+
+model BloomDistribution {
+  id               String         @id @default(uuid())
+  teachingSchemeId String
+  teachingScheme   TeachingScheme @relation(fields: [teachingSchemeId], references: [id], onDelete: Cascade)
+  level            String
+  percentage       Int
+
+  @@unique([teachingSchemeId, level])
+}
+
+model LearningResource {
+  id               String         @id @default(uuid())
+  teachingSchemeId String
+  teachingScheme   TeachingScheme @relation(fields: [teachingSchemeId], references: [id], onDelete: Cascade)
+  resourceType     String
+  title            String
+  authors          String?
+  publisher        String?
+  url              String?        @db.VarChar(2048)
+  orderIndex       Int            @default(1)
+}
+
+model ProgramOutcome {
+  id             String     @id @default(uuid())
+  programId      String
+  program        Program    @relation(fields: [programId], references: [id], onDelete: Cascade)
+  academicYear   String
+  code           String
+  description    String     @db.Text
+  outcomeType    String     @default("PO")
+  coPoMappings   SchemeCoPoMapping[]
+  createdAt      DateTime   @default(now())
+  updatedAt      DateTime   @updatedAt
+
+  @@unique([programId, academicYear, code])
+}
+
+model SchemeCoPoMapping {
+  id               String         @id @default(uuid())
+  teachingSchemeId String
+  teachingScheme   TeachingScheme @relation(fields: [teachingSchemeId], references: [id], onDelete: Cascade)
+  courseOutcomeId  String
+  courseOutcome    CourseOutcome  @relation(fields: [courseOutcomeId], references: [id], onDelete: Cascade)
+  programOutcomeId String
+  programOutcome   ProgramOutcome @relation(fields: [programOutcomeId], references: [id], onDelete: Cascade)
+  correlation      Int
+  source           String         @default("FACULTY")
+
+  @@unique([courseOutcomeId, programOutcomeId])
+}
+
+model AcademicDocument {
+  id            String   @id @default(uuid())
+  departmentId  String
+  department    Department @relation(fields: [departmentId], references: [id])
+  programId     String?
+  program       Program?  @relation(fields: [programId], references: [id])
+  courseId      String?
+  course        Course?   @relation(fields: [courseId], references: [id])
+  semesterId    String?
+  semester      Semester? @relation(fields: [semesterId], references: [id])
+  academicYear  String
+  documentType  String
+  title         String
+  originalName  String
+  storageName   String   @unique
+  mediaType     String
+  sizeBytes     Int
+  extractedSyllabus String? @db.LongText
+  uploadedById  String
+  uploadedBy    User     @relation("DocumentUploader", fields: [uploadedById], references: [id])
+  isPublished   Boolean  @default(false)
+  publishedById String?
+  publishedBy  User?    @relation("DocumentPublisher", fields: [publishedById], references: [id])
+  publishedAt   DateTime?
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  @@index([departmentId, academicYear, documentType])
+  @@index([programId, academicYear])
+  @@index([courseId, academicYear])
+  @@index([semesterId, academicYear])
+}
+
+datasource db {
+  provider          = "mysql"
+  url               = env("DATABASE_URL")
+  shadowDatabaseUrl = env("SHADOW_DATABASE_URL")
+}
+
+model User {
+  id           String      @id @default(uuid())
+  email        String      @unique
+  passwordHash String
+  fullName     String
+  role         String      // ADMIN | FACULTY | STUDENT; HOD access is derived from Department.hodId
+  departmentId String?
+  department   Department? @relation("DeptMembers", fields: [departmentId], references: [id])
+  hodOfDept    Department? @relation("DeptHOD")
+
+  schemesAuthored      TeachingScheme[]          @relation("AuthoredSchemes")
+  schemesApproved      TeachingScheme[]          @relation("ApprovedSchemes")
+  schemeSignatures     SchemeSignature[]         @relation("SchemeSigners")
+  courseAssignments    CourseFacultyAssignment[]
+  studentEnrollments   StudentCourseEnrollment[]
+  uploadedDocuments    AcademicDocument[]         @relation("DocumentUploader")
+  publishedDocuments   AcademicDocument[]         @relation("DocumentPublisher")
+  workflowComments     WorkflowComment[]
+  notificationsReceived Notification[]           @relation("NotificationsReceived")
+  notificationsSent    Notification[]           @relation("NotificationsSent")
+  auditLogs            AuditLog[]
+  versionsSubmitted    SchemeVersion[]           @relation("SubmittedVersions")
+  tokenRevocations     TokenRevocation[]
+
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+  deletedAt DateTime?
+}
+
+model Department {
+  id        String    @id @default(uuid())
+  name      String
+  code      String    @unique // e.g. CSE, ECE, MECH
+  hodId     String?   @unique
+  hod       User?     @relation("DeptHOD", fields: [hodId], references: [id])
+  members   User[]    @relation("DeptMembers")
+  programs  Program[]
+  courses   Course[]
+  documents AcademicDocument[]
+
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+}
+
+model Program {
+  id           String     @id @default(uuid())
+  name         String
+  code         String     @unique // e.g. BTECH-CSE
+  degreeLevel  String     // UG | PG | DIPLOMA
+  departmentId String
+  department   Department @relation(fields: [departmentId], references: [id])
+  courses      Course[]
+  outcomes     ProgramOutcome[]
+  documents    AcademicDocument[]
+
+  createdAt    DateTime   @default(now())
+  updatedAt    DateTime   @updatedAt
+}
+
+model Semester {
+  id             String                    @id @default(uuid())
+  academicYear   String                    // e.g. 2025-2026
+  semesterNumber Int                       // 1 to 8
+  term           String                    // ODD | EVEN
+  startDate      DateTime?
+  endDate        DateTime?
+  isActive       Boolean                   @default(true)
+
+  assignments    CourseFacultyAssignment[]
+  schemes        TeachingScheme[]
+  enrollments    StudentCourseEnrollment[]
+  documents      AcademicDocument[]
+
+  createdAt      DateTime                  @default(now())
+  updatedAt      DateTime                  @updatedAt
+
+  @@unique([academicYear, semesterNumber])
+}
+
+model Course {
+  id                 String                    @id @default(uuid())
+  code               String                    @unique // e.g. CS301
+  title              String
+  departmentId       String
+  department         Department                @relation(fields: [departmentId], references: [id])
+  programId          String
+  program            Program                   @relation(fields: [programId], references: [id])
+  semesterNumber     Int
+  courseType         String                    @default("CORE") // CORE | ELECTIVE | LAB
+  lectureHours       Float                     @default(3)
+  tutorialHours      Float                     @default(0)
+  practicalHours     Float                     @default(0)
+  credits            Float                     @default(3)
+  totalTeachingHours Float                     @default(45)
+  academicYear       String                    @default("2025-2026")
+  totalAssessmentMarks Float                   @default(100)
+  weekCount          Int                       @default(15)
+  prerequisites      String?                   @db.Text
+  theoryContactHours Float                     @default(0)
+  practicalContactHours Float                  @default(0)
+
+  assignments        CourseFacultyAssignment[]
+  teachingSchemes    TeachingScheme[]
+  studentEnrollments StudentCourseEnrollment[]
+  documents          AcademicDocument[]
+
+  createdAt          DateTime                  @default(now())
+  updatedAt          DateTime                  @updatedAt
+}
+
+model CourseFacultyAssignment {
+  id           String   @id @default(uuid())
+  courseId     String
+  course       Course   @relation(fields: [courseId], references: [id])
+  facultyId    String
+  faculty      User     @relation(fields: [facultyId], references: [id])
+  semesterId   String
+  semester     Semester @relation(fields: [semesterId], references: [id])
+  academicYear String
+  schemes      TeachingScheme[]
+
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  @@unique([courseId, facultyId, semesterId, academicYear])
+}
+
+model StudentCourseEnrollment {
+  id           String   @id @default(uuid())
+  studentId    String
+  student      User     @relation(fields: [studentId], references: [id])
+  courseId     String
+  course       Course   @relation(fields: [courseId], references: [id])
+  semesterId   String
+  semester     Semester @relation(fields: [semesterId], references: [id])
+  academicYear String
+  createdAt    DateTime @default(now())
+
+  @@unique([studentId, courseId, semesterId, academicYear])
+  @@index([courseId, semesterId, academicYear])
+}
+
+model TeachingScheme {
+  id                   String                 @id @default(uuid())
+  documentId           String?                @unique // Generated upon approval: e.g. TS-2026-CS301-A9F2B
+  courseId             String
+  course               Course                 @relation(fields: [courseId], references: [id])
+  assignmentId         String?                @unique
+  assignment           CourseFacultyAssignment? @relation(fields: [assignmentId], references: [id])
+  facultyId            String
+  faculty              User                   @relation("AuthoredSchemes", fields: [facultyId], references: [id])
+  semesterId           String
+  semester             Semester               @relation(fields: [semesterId], references: [id])
+  academicYear         String                 // e.g. 2025-2026
+  status               String                 @default("DRAFT") // DRAFT | SUBMITTED | UNDER_REVIEW | RETURNED_FOR_CORRECTION | APPROVED
+  currentVersion       Int                    @default(0)
+
+  lectureHours         Float
+  tutorialHours        Float
+  practicalHours       Float
+  credits              Float
+  totalPlannedHours    Float
+  totalAssessmentMarks Float                  @default(100)
+  courseObjective     String?                 @db.Text
+  theoryContactHours  Float                   @default(0)
+  practicalContactHours Float                 @default(0)
+
+  textbooks            String                 @default("[]") // JSON string array
+  referenceBooks       String                 @default("[]") // JSON string array
+  notesToHod           String?
+  supportingFilePath   String?
+  supportingFileName   String?
+
+  approvedById         String?
+  approvedBy           User?                  @relation("ApprovedSchemes", fields: [approvedById], references: [id])
+  approvedAt           DateTime?
+  approvalComments     String?
+  isLocked             Boolean                @default(false)
+
+  courseOutcomes       CourseOutcome[]
+  units                SchemeUnit[]
+  teachingMethodologies TeachingMethodology[]
+  assessmentPlan       AssessmentComponent[]
+  practicalExperiments PracticalExperiment[]
+  bloomDistribution    BloomDistribution[]
+  learningResources    LearningResource[]
+  coPoMappings         SchemeCoPoMapping[]
+  versions             SchemeVersion[]
+  workflowComments     WorkflowComment[]
+  attachment           Attachment?
+  signatures           SchemeSignature[]
+
+  createdAt            DateTime               @default(now())
+  updatedAt            DateTime               @updatedAt
+  deletedAt            DateTime?
+}
+
+model CourseOutcome {
+  id               String         @id @default(uuid())
+  teachingSchemeId String
+  teachingScheme   TeachingScheme @relation(fields: [teachingSchemeId], references: [id], onDelete: Cascade)
+  code             String         // CO1, CO2...
+  description      String
+  bloomLevel       String?        // Remember, Understand, Apply, Analyze, Evaluate, Create
+  orderIndex       Int            @default(1)
+  topicLinks      TopicCourseOutcome[]
+  experimentLinks ExperimentCourseOutcome[]
+  assessmentLinks AssessmentCourseOutcome[]
+  coPoMappings    SchemeCoPoMapping[]
+
+  createdAt        DateTime       @default(now())
+  updatedAt        DateTime       @updatedAt
+}
+
+model SchemeUnit {
+  id                String         @id @default(uuid())
+  teachingSchemeId  String
+  teachingScheme    TeachingScheme @relation(fields: [teachingSchemeId], references: [id], onDelete: Cascade)
+  unitNumber        Int
+  title             String
+  plannedStartWeek  Int            @default(1)
+  plannedEndWeek    Int            @default(2)
+  referenceMaterial String?
+  topics            UnitTopic[]
+
+  createdAt         DateTime       @default(now())
+  updatedAt         DateTime       @updatedAt
+}
+
+model TeachingMethodology {
+  id               String         @id @default(uuid())
+  teachingSchemeId String
+  teachingScheme   TeachingScheme @relation(fields: [teachingSchemeId], references: [id], onDelete: Cascade)
+  methodology      String         @db.VarChar(300)
+  description      String         @db.Text
+  orderIndex       Int            @default(1)
+
+  createdAt        DateTime       @default(now())
+  updatedAt        DateTime       @updatedAt
+
+  @@index([teachingSchemeId, orderIndex])
+}
+
+model UnitTopic {
+  id             String     @id @default(uuid())
+  unitId         String
+  unit           SchemeUnit @relation(fields: [unitId], references: [id], onDelete: Cascade)
+  title          String
+  plannedHours   Float      @default(1)
+  teachingMethod String     @default("Chalk & Talk") // Chalk & Talk | PPT | Lab Demo | Blended
+  courseOutcomeLinks TopicCourseOutcome[]
+  orderIndex     Int        @default(1)
+
+  createdAt      DateTime   @default(now())
+  updatedAt      DateTime   @updatedAt
+}
+
+model TopicCourseOutcome {
+  id             String        @id @default(uuid())
+  topicId        String
+  topic          UnitTopic     @relation(fields: [topicId], references: [id], onDelete: Cascade)
+  courseOutcomeId String
+  courseOutcome  CourseOutcome @relation(fields: [courseOutcomeId], references: [id], onDelete: Cascade)
+
+  @@unique([topicId, courseOutcomeId])
+}
+
+model AssessmentComponent {
+  id               String         @id @default(uuid())
+  teachingSchemeId String
+  teachingScheme   TeachingScheme @relation(fields: [teachingSchemeId], references: [id], onDelete: Cascade)
+  componentType    String         // UNIT_TEST | MID_SEM | ASSIGNMENT | QUIZ | PRACTICAL | OTHER
+  title            String
+  maxMarks         Float
+  normalizedMarks  Float?
+  classification   String?        @db.VarChar(1)
+  coveredUnits     String         @default("[]") // JSON string array of unit numbers e.g. [1, 2]
+  courseOutcomeLinks AssessmentCourseOutcome[]
+  subcomponents    AssessmentSubcomponent[]
+
+  createdAt        DateTime       @default(now())
+  updatedAt        DateTime       @updatedAt
+}
+
+model AssessmentSubcomponent {
+  id                    String              @id @default(uuid())
+  assessmentComponentId String
+  assessmentComponent  AssessmentComponent  @relation(fields: [assessmentComponentId], references: [id], onDelete: Cascade)
+  title                 String
+  description           String              @db.Text
+  marks                 Float
+
+  createdAt             DateTime            @default(now())
+  updatedAt             DateTime            @updatedAt
+
+  @@index([assessmentComponentId])
+}
+
+model SchemeVersion {
+  id               String         @id @default(uuid())
+  teachingSchemeId String
+  teachingScheme   TeachingScheme @relation(fields: [teachingSchemeId], references: [id], onDelete: Cascade)
+  versionNumber    Int
+  snapshotData     String         // Full scheme JSON serialized
+  submittedById    String
+  submittedBy      User           @relation("SubmittedVersions", fields: [submittedById], references: [id])
+  submittedAt      DateTime       @default(now())
+  hodComments      String?
+  statusAtSnapshot String
+
+  createdAt        DateTime       @default(now())
+
+  @@unique([teachingSchemeId, versionNumber])
+}
+
+model WorkflowComment {
+  id               String         @id @default(uuid())
+  teachingSchemeId String
+  teachingScheme   TeachingScheme @relation(fields: [teachingSchemeId], references: [id], onDelete: Cascade)
+  authorId         String
+  author           User           @relation(fields: [authorId], references: [id])
+  authorRole       String         // FACULTY | ADMIN
+  action           String         // SUBMIT | OPEN_REVIEW | RETURN | APPROVE
+  commentText      String
+  versionNumber    Int
+
+  createdAt        DateTime       @default(now())
+}
+
+model Notification {
+  id          String   @id @default(uuid())
+  recipientId String
+  recipient   User     @relation("NotificationsReceived", fields: [recipientId], references: [id])
+  senderId    String?
+  sender      User?    @relation("NotificationsSent", fields: [senderId], references: [id])
+  title       String
+  message     String
+  type        String   // SCHEME_SUBMITTED | SCHEME_RETURNED | SCHEME_APPROVED
+  linkUrl     String?
+  isRead      Boolean  @default(false)
+
+  createdAt   DateTime @default(now())
+}
+
+model AuditLog {
+  id         String   @id @default(uuid())
+  userId     String?
+  user       User?    @relation(fields: [userId], references: [id])
+  userRole   String?
+  action     String   // CREATE | UPDATE | SUBMIT | OPEN_REVIEW | RETURN | APPROVE | DELETE | EXPORT_PDF
+  entityType String   // TEACHING_SCHEME | USER | COURSE | DEPARTMENT
+  entityId   String
+  details    String?  // JSON string
+  ipAddress  String?
+  userAgent  String?
+
+  createdAt  DateTime @default(now())
+}
+
+model Attachment {
+  id               String         @id @default(uuid())
+  teachingSchemeId String         @unique
+  teachingScheme   TeachingScheme @relation(fields: [teachingSchemeId], references: [id], onDelete: Cascade)
+  originalName     String
+  storageName      String         @unique
+  mediaType        String
+  sizeBytes        Int
+  createdAt        DateTime       @default(now())
+  updatedAt        DateTime       @updatedAt
+}
+
+model SchemeSignature {
+  id               String         @id @default(uuid())
+  teachingSchemeId String
+  teachingScheme   TeachingScheme @relation(fields: [teachingSchemeId], references: [id], onDelete: Cascade)
+  signerId         String
+  signer           User           @relation("SchemeSigners", fields: [signerId], references: [id], onDelete: Restrict)
+  role             String
+  storageName      String         @unique
+  mediaType        String
+  sizeBytes        Int
+  signedAt         DateTime       @default(now())
+
+  @@unique([teachingSchemeId, role])
+  @@index([signerId])
+}
+
+model TokenRevocation {
+  id        String   @id @default(uuid())
+  tokenId   String   @unique
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  expiresAt DateTime
+  createdAt DateTime @default(now())
+
+  @@index([expiresAt])
+}

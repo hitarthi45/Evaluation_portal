@@ -1,0 +1,13 @@
+{
+  "name": "evaluation-portal",
+  "private": true,
+  "packageManager": "pnpm@9.15.0",
+  "scripts": {
+    "dev:backend": "pnpm --dir backend dev",
+    "build:backend": "pnpm --dir backend build",
+    "test:backend": "pnpm --dir backend test",
+    "db:generate": "pnpm --dir backend prisma:generate",
+    "db:migrate": "pnpm --dir backend prisma:migrate",
+    "db:seed": "pnpm --dir backend prisma:seed"
+  }
+}

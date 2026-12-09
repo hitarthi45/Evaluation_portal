@@ -1,0 +1,3590 @@
+openapi: 3.1.0
+info:
+  title: Evaluation Portal & LMS API
+  version: 1.0.0
+  description: |
+    Evaluation portal API for teaching schemes, role-scoped academic setup,
+    student access, and the academic document library.
+    Role and department scope are resolved from the authenticated server-side
+    user record; clients must not infer authorization from token contents.
+servers:
+  - url: http://localhost:5000/api/v1
+    description: Local development
+tags:
+  - name: Auth
+  - name: Assignments
+  - name: Schemes
+  - name: Versions
+  - name: Attachments
+  - name: Comments
+  - name: Dashboards
+  - name: Notifications
+  - name: Admin
+  - name: Academic Setup
+  - name: Documents
+  - name: Students
+security:
+  - bearerAuth: []
+paths:
+  /auth/login:
+    post:
+      operationId: login
+      tags: [Auth]
+      security: []
+      x-rbac: Public; successful response includes the server-resolved user role.
+      summary: Exchange credentials for an access token
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LoginRequest'
+      responses:
+        '200':
+          description: Authenticated
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LoginResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+  /auth/me:
+    get:
+      operationId: getCurrentUser
+      tags: [Auth]
+      x-rbac: Any authenticated user.
+      summary: Get the current server-side user and role
+      responses:
+        '200':
+          description: Current user
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuthMeResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+  /auth/logout:
+    post:
+      operationId: logout
+      tags: [Auth]
+      x-rbac: Any authenticated user; revokes the presented access token.
+      summary: Revoke the current access token
+      responses:
+        '200':
+          description: Token revoked
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MessageResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+  /faculty/assignments:
+    get:
+      operationId: listMyCourseAssignments
+      tags: [Assignments]
+      x-rbac: FACULTY; returns assignments belonging to the current user only.
+      summary: List assigned courses available for a teaching scheme
+      parameters:
+        - $ref: '#/components/parameters/AcademicYear'
+        - $ref: '#/components/parameters/SemesterNumber'
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PageSize'
+        - name: sortBy
+          in: query
+          schema:
+            type: string
+            enum: [academicYear, semester, courseCode]
+            default: academicYear
+        - $ref: '#/components/parameters/SortOrder'
+      responses:
+        '200':
+          description: Assigned courses
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AssignmentPage'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+  /schemes:
+    get:
+      operationId: listSchemes
+      tags: [Schemes]
+      x-rbac: |
+        FACULTY sees owned schemes only. HOD sees schemes in the HOD's department
+        only. ADMIN may read all schemes. Supplied filters never widen role scope.
+      summary: Search and paginate teaching schemes
+      parameters:
+        - name: status
+          in: query
+          description: Repeat the parameter to select multiple statuses.
+          schema:
+            type: array
+            items:
+              $ref: '#/components/schemas/SchemeStatus'
+          style: form
+          explode: true
+        - $ref: '#/components/parameters/AcademicYear'
+        - $ref: '#/components/parameters/SemesterNumber'
+        - name: facultyId
+          in: query
+          description: HOD/ADMIN filter. FACULTY requests are always scoped to self.
+          schema:
+            type: string
+            format: uuid
+        - $ref: '#/components/parameters/Search'
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PageSize'
+        - name: sortBy
+          in: query
+          schema:
+            type: string
+            enum: [updatedAt, createdAt, academicYear, status, facultyName]
+            default: updatedAt
+        - $ref: '#/components/parameters/SortOrder'
+      responses:
+        '200':
+          description: Paginated schemes
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SchemePage'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+    post:
+      operationId: createSchemeDraft
+      tags: [Schemes]
+      x-rbac: FACULTY; the selected assignment must belong to the current user.
+      summary: Create a draft for an assigned course
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateSchemeRequest'
+      responses:
+        '201':
+          description: Draft created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SchemeResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+  /schemes/{schemeId}:
+    parameters:
+      - $ref: '#/components/parameters/SchemeId'
+    get:
+      operationId: getScheme
+      tags: [Schemes]
+      x-rbac: FACULTY owner, HOD in same department, or ADMIN.
+      summary: Get scheme detail
+      responses:
+        '200':
+          description: Scheme detail
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SchemeResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    patch:
+      operationId: updateSchemeDraft
+      tags: [Schemes]
+      x-rbac: FACULTY owner only; scheme must be DRAFT or RETURNED_FOR_CORRECTION.
+      summary: Partially update a draft (autosave)
+      description: Only supplied properties are changed; supplied arrays replace that complete array.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateSchemeRequest'
+      responses:
+        '200':
+          description: Draft updated
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SchemeResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+  /schemes/{schemeId}/validation:
+    parameters:
+      - $ref: '#/components/parameters/SchemeId'
+    get:
+      operationId: validateScheme
+      tags: [Schemes]
+      x-rbac: FACULTY owner only; scheme must be DRAFT or RETURNED_FOR_CORRECTION.
+      summary: Validate the currently saved draft on the server
+      responses:
+        '200':
+          description: Authoritative validation result; only blocking rules prevent submission.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ValidationResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+  /schemes/{schemeId}/submit:
+    parameters:
+      - $ref: '#/components/parameters/SchemeId'
+    post:
+      operationId: submitScheme
+      tags: [Schemes]
+      x-rbac: FACULTY owner only; scheme must be DRAFT or RETURNED_FOR_CORRECTION.
+      summary: Submit a draft or resubmit a returned scheme
+      description: |
+        The server validates persisted content, creates an immutable version
+        snapshot (v1 on first submission, then increments), changes status to
+        SUBMITTED, writes an audit entry, and notifies the department HOD.
+      responses:
+        '200':
+          description: Scheme submitted
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SchemeResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          description: Server validation failed
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /schemes/{schemeId}/start-review:
+    parameters:
+      - $ref: '#/components/parameters/SchemeId'
+    post:
+      operationId: startSchemeReview
+      tags: [Schemes]
+      x-rbac: HOD in the scheme's department only.
+      summary: Explicitly transition a submitted scheme to under review
+      description: Opening or reading a scheme never changes its status.
+      responses:
+        '200':
+          description: Review started
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SchemeResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+  /schemes/{schemeId}/return:
+    parameters:
+      - $ref: '#/components/parameters/SchemeId'
+    post:
+      operationId: returnSchemeForCorrection
+      tags: [Schemes]
+      x-rbac: HOD in the scheme's department only; scheme must be UNDER_REVIEW.
+      summary: Return a scheme to its faculty owner for correction
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ReviewDecisionRequest'
+      responses:
+        '200':
+          description: Scheme returned
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SchemeResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+  /schemes/{schemeId}/approve:
+    parameters:
+      - $ref: '#/components/parameters/SchemeId'
+    post:
+      operationId: approveScheme
+      tags: [Schemes]
+      x-rbac: HOD in the scheme's department only; scheme must be UNDER_REVIEW.
+      summary: Approve and lock a scheme
+      description: Approval locks the scheme server-side, writes an audit entry, and notifies its faculty owner.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ReviewDecisionRequest'
+      responses:
+        '200':
+          description: Scheme approved and locked
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SchemeResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+  /schemes/{schemeId}/pdf:
+    parameters:
+      - $ref: '#/components/parameters/SchemeId'
+    get:
+      operationId: generateSchemePdf
+      tags: [Schemes]
+      x-rbac: FACULTY owner, HOD in the same department, or ADMIN for previews and downloads; STUDENT only for APPROVED and locked schemes.
+      summary: Preview or download the latest scheme PDF
+      parameters:
+        - name: disposition
+          in: query
+          required: false
+          description: Use inline for browser preview; defaults to attachment for download.
+          schema:
+            type: string
+            enum: [inline, attachment]
+            default: attachment
+      responses:
+        '200':
+          description: PDF document
+          headers:
+            Content-Disposition:
+              schema:
+                type: string
+              description: Attachment filename.
+          content:
+            application/pdf:
+              schema:
+                type: string
+                format: binary
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+  /schemes/{schemeId}/signatures/{signatureRole}:
+    parameters:
+      - $ref: '#/components/parameters/SchemeId'
+      - name: signatureRole
+        in: path
+        required: true
+        schema:
+          type: string
+          enum: [faculty, hod]
+    post:
+      operationId: uploadSchemeSignature
+      tags: [Signatures]
+      x-rbac: Faculty owner for faculty role; the assigned department HOD for hod role, with the scheme APPROVED and locked.
+      summary: Add or replace a visual scheme signature
+      description: Faculty may sign their own scheme at any workflow stage. HOD may sign only after approval.
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/SignatureUploadRequest'
+      responses:
+        '201':
+          description: Signature saved
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SignatureResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+  /schemes/{schemeId}/versions:
+    parameters:
+      - $ref: '#/components/parameters/SchemeId'
+    get:
+      operationId: listSchemeVersions
+      tags: [Versions]
+      x-rbac: FACULTY owner, HOD in same department, or ADMIN.
+      summary: List immutable submitted versions
+      responses:
+        '200':
+          description: Scheme versions ordered newest first
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/VersionListResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /schemes/{schemeId}/versions/{versionNumber}:
+    parameters:
+      - $ref: '#/components/parameters/SchemeId'
+      - name: versionNumber
+        in: path
+        required: true
+        schema:
+          type: integer
+          minimum: 1
+    get:
+      operationId: getSchemeVersion
+      tags: [Versions]
+      x-rbac: FACULTY owner, HOD in same department, or ADMIN.
+      summary: Get one immutable version snapshot
+      responses:
+        '200':
+          description: Version snapshot
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/VersionResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /schemes/{schemeId}/versions/diff:
+    parameters:
+      - $ref: '#/components/parameters/SchemeId'
+    get:
+      operationId: diffSchemeVersions
+      tags: [Versions]
+      x-rbac: FACULTY owner, HOD in same department, or ADMIN.
+      summary: Compare two immutable versions
+      parameters:
+        - name: from
+          in: query
+          required: true
+          schema:
+            type: integer
+            minimum: 1
+        - name: to
+          in: query
+          required: true
+          schema:
+            type: integer
+            minimum: 1
+      responses:
+        '200':
+          description: Structured field-level diff; array order alone is not a change.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/VersionDiffResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+  /schemes/{schemeId}/attachments:
+    parameters:
+      - $ref: '#/components/parameters/SchemeId'
+    post:
+      operationId: uploadSchemeAttachment
+      tags: [Attachments]
+      x-rbac: FACULTY owner only; scheme must be DRAFT or RETURNED_FOR_CORRECTION.
+      summary: Upload a PDF or DOCX attachment (maximum 10 MB)
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/AttachmentUploadRequest'
+      responses:
+        '201':
+          description: Attachment uploaded
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AttachmentResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+  /schemes/{schemeId}/attachments/{attachmentId}:
+    parameters:
+      - $ref: '#/components/parameters/SchemeId'
+      - $ref: '#/components/parameters/AttachmentId'
+    put:
+      operationId: replaceSchemeAttachment
+      tags: [Attachments]
+      x-rbac: FACULTY owner only; scheme must be DRAFT or RETURNED_FOR_CORRECTION.
+      summary: Replace an existing attachment
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/AttachmentUploadRequest'
+      responses:
+        '200':
+          description: Attachment replaced
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AttachmentResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+    delete:
+      operationId: deleteSchemeAttachment
+      tags: [Attachments]
+      x-rbac: FACULTY owner only; scheme must be DRAFT or RETURNED_FOR_CORRECTION.
+      summary: Delete an attachment
+      responses:
+        '200':
+          description: Attachment deleted
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MessageResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+  /schemes/{schemeId}/attachments/{attachmentId}/download:
+    parameters:
+      - $ref: '#/components/parameters/SchemeId'
+      - $ref: '#/components/parameters/AttachmentId'
+    get:
+      operationId: downloadSchemeAttachment
+      tags: [Attachments]
+      x-rbac: FACULTY owner, HOD in same department, or ADMIN.
+      summary: Download a scheme attachment
+      responses:
+        '200':
+          description: Attachment file
+          headers:
+            Content-Disposition:
+              schema:
+                type: string
+          content:
+            application/pdf:
+              schema:
+                type: string
+                format: binary
+            application/vnd.openxmlformats-officedocument.wordprocessingml.document:
+              schema:
+                type: string
+                format: binary
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /schemes/{schemeId}/comments:
+    parameters:
+      - $ref: '#/components/parameters/SchemeId'
+    get:
+      operationId: listSchemeComments
+      tags: [Comments]
+      x-rbac: FACULTY owner, HOD in same department, or ADMIN.
+      summary: List comments for a scheme, optionally filtered by submitted version
+      parameters:
+        - name: versionNumber
+          in: query
+          description: Omit to return comments across all versions.
+          schema:
+            type: integer
+            minimum: 1
+      responses:
+        '200':
+          description: Comments ordered oldest first
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CommentListResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /dashboards/faculty:
+    get:
+      operationId: getFacultyDashboard
+      tags: [Dashboards]
+      x-rbac: FACULTY; results include only the current user's schemes.
+      summary: Get faculty scheme counts and recent schemes
+      responses:
+        '200':
+          description: Faculty dashboard
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FacultyDashboardResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+  /dashboards/hod:
+    get:
+      operationId: getHodDashboard
+      tags: [Dashboards]
+      x-rbac: HOD; aggregates include the current HOD's department only.
+      summary: Get HOD status aggregates and faculty-wise pending counts
+      parameters:
+        - $ref: '#/components/parameters/AcademicYear'
+        - $ref: '#/components/parameters/SemesterNumber'
+      responses:
+        '200':
+          description: HOD dashboard aggregates
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HodDashboardResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+  /notifications:
+    get:
+      operationId: listNotifications
+      tags: [Notifications]
+      x-rbac: Any authenticated user; returns notifications addressed to the current user only.
+      summary: List notifications
+      parameters:
+        - name: unreadOnly
+          in: query
+          schema:
+            type: boolean
+            default: false
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PageSize'
+        - name: sortBy
+          in: query
+          schema:
+            type: string
+            enum: [createdAt]
+            default: createdAt
+        - $ref: '#/components/parameters/SortOrder'
+      responses:
+        '200':
+          description: Paginated notifications
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/NotificationPage'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+  /notifications/unread-count:
+    get:
+      operationId: getUnreadNotificationCount
+      tags: [Notifications]
+      x-rbac: Any authenticated user; count is for the current user only.
+      summary: Get unread notification count
+      responses:
+        '200':
+          description: Unread count
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UnreadCountResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+  /notifications/{notificationId}/read:
+    parameters:
+      - $ref: '#/components/parameters/NotificationId'
+    post:
+      operationId: markNotificationRead
+      tags: [Notifications]
+      x-rbac: Any authenticated user; notification must belong to the current user.
+      summary: Mark one notification as read
+      responses:
+        '200':
+          description: Notification marked read
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/NotificationResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /notifications/read-all:
+    post:
+      operationId: markAllNotificationsRead
+      tags: [Notifications]
+      x-rbac: Any authenticated user; affects notifications addressed to the current user only.
+      summary: Mark all notifications as read
+      responses:
+        '200':
+          description: Notifications marked read
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MessageResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+  /admin/users:
+    get:
+      operationId: adminListUsers
+      tags: [Admin]
+      x-rbac: ADMIN.
+      summary: List users
+      parameters:
+        - $ref: '#/components/parameters/Search'
+        - name: role
+          in: query
+          schema:
+            $ref: '#/components/schemas/UserRole'
+        - name: departmentId
+          in: query
+          schema:
+            type: string
+            format: uuid
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PageSize'
+        - name: sortBy
+          in: query
+          schema:
+            type: string
+            enum: [fullName, email, role, createdAt]
+            default: fullName
+        - $ref: '#/components/parameters/SortOrder'
+      responses:
+        '200':
+          description: Users
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UserPage'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+    post:
+      operationId: adminCreateUser
+      tags: [Admin]
+      x-rbac: ADMIN; successful mutation is written to the audit log.
+      summary: Create a user
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateUserRequest'
+      responses:
+        '201':
+          description: User created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UserResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+  /admin/users/{userId}:
+    parameters:
+      - $ref: '#/components/parameters/UserId'
+    get:
+      operationId: adminGetUser
+      tags: [Admin]
+      x-rbac: ADMIN.
+      summary: Get a user
+      responses:
+        '200':
+          description: User detail
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UserResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    patch:
+      operationId: adminUpdateUser
+      tags: [Admin]
+      x-rbac: ADMIN; successful mutation is written to the audit log.
+      summary: Update a user
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateUserRequest'
+      responses:
+        '200':
+          description: User updated
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UserResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+    delete:
+      operationId: adminDeleteUser
+      tags: [Admin]
+      x-rbac: ADMIN; successful mutation is written to the audit log.
+      summary: Delete a user
+      responses:
+        '200':
+          description: User deleted or deactivated as defined by retention constraints
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MessageResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+  /admin/departments:
+    get:
+      operationId: adminListDepartments
+      tags: [Admin]
+      x-rbac: ADMIN.
+      summary: List departments
+      parameters:
+        - $ref: '#/components/parameters/Search'
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PageSize'
+        - name: sortBy
+          in: query
+          schema:
+            type: string
+            enum: [code, name]
+            default: name
+        - $ref: '#/components/parameters/SortOrder'
+      responses:
+        '200':
+          description: Departments
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DepartmentPage'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+    post:
+      operationId: adminCreateDepartment
+      tags: [Admin]
+      x-rbac: ADMIN; successful mutation is written to the audit log.
+      summary: Create a department
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DepartmentWrite'
+      responses:
+        '201':
+          description: Department created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DepartmentResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+  /admin/departments/{departmentId}:
+    parameters:
+      - $ref: '#/components/parameters/DepartmentId'
+    get:
+      operationId: adminGetDepartment
+      tags: [Admin]
+      x-rbac: ADMIN.
+      summary: Get a department
+      responses:
+        '200':
+          description: Department detail
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DepartmentResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    patch:
+      operationId: adminUpdateDepartment
+      tags: [Admin]
+      x-rbac: ADMIN; successful mutation is written to the audit log.
+      summary: Update a department
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DepartmentUpdate'
+      responses:
+        '200':
+          description: Department updated
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DepartmentResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+    delete:
+      operationId: adminDeleteDepartment
+      tags: [Admin]
+      x-rbac: ADMIN; successful mutation is written to the audit log.
+      summary: Delete a department when no records depend on it
+      responses:
+        '200':
+          description: Department deleted
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MessageResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+  /admin/programs:
+    get:
+      operationId: adminListPrograms
+      tags: [Admin]
+      x-rbac: ADMIN or HOD; HOD results are restricted to their department.
+      summary: List programs
+      parameters:
+        - $ref: '#/components/parameters/Search'
+        - name: departmentId
+          in: query
+          schema:
+            type: string
+            format: uuid
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PageSize'
+        - name: sortBy
+          in: query
+          schema:
+            type: string
+            enum: [code, name, degreeLevel]
+            default: name
+        - $ref: '#/components/parameters/SortOrder'
+      responses:
+        '200':
+          description: Programs
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProgramPage'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+    post:
+      operationId: adminCreateProgram
+      tags: [Admin]
+      x-rbac: ADMIN or HOD within the HOD's department; successful mutation is written to the audit log.
+      summary: Create a program
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ProgramWrite'
+      responses:
+        '201':
+          description: Program created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProgramResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+  /admin/programs/{programId}:
+    parameters:
+      - $ref: '#/components/parameters/ProgramId'
+    get:
+      operationId: adminGetProgram
+      tags: [Admin]
+      x-rbac: ADMIN or HOD within the HOD's department.
+      summary: Get a program
+      responses:
+        '200':
+          description: Program detail
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProgramResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    patch:
+      operationId: adminUpdateProgram
+      tags: [Admin]
+      x-rbac: ADMIN or HOD within the HOD's department; successful mutation is written to the audit log.
+      summary: Update a program
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ProgramUpdate'
+      responses:
+        '200':
+          description: Program updated
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProgramResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+    delete:
+      operationId: adminDeleteProgram
+      tags: [Admin]
+      x-rbac: ADMIN or HOD within the HOD's department; successful mutation is written to the audit log.
+      summary: Delete a program when no records depend on it
+      responses:
+        '200':
+          description: Program deleted
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MessageResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+  /admin/semesters:
+    get:
+      operationId: adminListSemesters
+      tags: [Admin]
+      x-rbac: ADMIN.
+      summary: List semesters
+      parameters:
+        - $ref: '#/components/parameters/AcademicYear'
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PageSize'
+        - name: sortBy
+          in: query
+          schema:
+            type: string
+            enum: [academicYear, semester]
+            default: academicYear
+        - $ref: '#/components/parameters/SortOrder'
+      responses:
+        '200':
+          description: Semesters
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SemesterPage'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+    post:
+      operationId: adminCreateSemester
+      tags: [Admin]
+      x-rbac: ADMIN; successful mutation is written to the audit log.
+      summary: Create a semester
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SemesterWrite'
+      responses:
+        '201':
+          description: Semester created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SemesterResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+  /admin/semesters/{semesterId}:
+    parameters:
+      - $ref: '#/components/parameters/SemesterId'
+    get:
+      operationId: adminGetSemester
+      tags: [Admin]
+      x-rbac: ADMIN.
+      summary: Get a semester
+      responses:
+        '200':
+          description: Semester detail
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SemesterResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    patch:
+      operationId: adminUpdateSemester
+      tags: [Admin]
+      x-rbac: ADMIN; successful mutation is written to the audit log.
+      summary: Update a semester
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SemesterUpdate'
+      responses:
+        '200':
+          description: Semester updated
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SemesterResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+    delete:
+      operationId: adminDeleteSemester
+      tags: [Admin]
+      x-rbac: ADMIN; successful mutation is written to the audit log.
+      summary: Delete a semester when no records depend on it
+      responses:
+        '200':
+          description: Semester deleted
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MessageResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+  /admin/courses:
+    get:
+      operationId: adminListCourses
+      tags: [Admin]
+      x-rbac: ADMIN or HOD; HOD results are restricted to their department.
+      summary: List courses
+      parameters:
+        - $ref: '#/components/parameters/Search'
+        - name: departmentId
+          in: query
+          schema:
+            type: string
+            format: uuid
+        - name: programId
+          in: query
+          schema:
+            type: string
+            format: uuid
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PageSize'
+        - name: sortBy
+          in: query
+          schema:
+            type: string
+            enum: [code, title, academicYear, semester, program]
+            default: code
+        - $ref: '#/components/parameters/SortOrder'
+      responses:
+        '200':
+          description: Courses
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CoursePage'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+    post:
+      operationId: adminCreateCourse
+      tags: [Admin]
+      x-rbac: ADMIN or HOD within the HOD's department; successful mutation is written to the audit log.
+      summary: Create a course
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CourseWrite'
+      responses:
+        '201':
+          description: Course created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CourseResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+  /admin/courses/{courseId}:
+    parameters:
+      - $ref: '#/components/parameters/CourseId'
+    get:
+      operationId: adminGetCourse
+      tags: [Admin]
+      x-rbac: ADMIN or HOD within the HOD's department.
+      summary: Get a course
+      responses:
+        '200':
+          description: Course detail
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CourseResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    patch:
+      operationId: adminUpdateCourse
+      tags: [Admin]
+      x-rbac: ADMIN or HOD within the HOD's department; successful mutation is written to the audit log.
+      summary: Update a course
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CourseUpdate'
+      responses:
+        '200':
+          description: Course updated
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CourseResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+    delete:
+      operationId: adminDeleteCourse
+      tags: [Admin]
+      x-rbac: ADMIN or HOD within the HOD's department; successful mutation is written to the audit log.
+      summary: Delete a course when no assignments or schemes depend on it
+      responses:
+        '200':
+          description: Course deleted
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MessageResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+  /admin/assignments:
+    get:
+      operationId: adminListAssignments
+      tags: [Admin]
+      x-rbac: ADMIN or HOD; HOD results are restricted to their department.
+      summary: List faculty-course assignments
+      parameters:
+        - name: facultyId
+          in: query
+          schema:
+            type: string
+            format: uuid
+        - name: courseId
+          in: query
+          schema:
+            type: string
+            format: uuid
+        - $ref: '#/components/parameters/AcademicYear'
+        - $ref: '#/components/parameters/SemesterNumber'
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PageSize'
+        - name: sortBy
+          in: query
+          schema:
+            type: string
+            enum: [academicYear, facultyName, courseCode]
+            default: academicYear
+        - $ref: '#/components/parameters/SortOrder'
+      responses:
+        '200':
+          description: Assignments
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AssignmentPage'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+    post:
+      operationId: adminCreateAssignment
+      tags: [Admin]
+      x-rbac: ADMIN or HOD within the HOD's department; successful mutation is written to the audit log.
+      summary: Create a faculty-course assignment
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AssignmentWrite'
+      responses:
+        '201':
+          description: Assignment created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AssignmentResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+  /admin/assignments/{assignmentId}:
+    parameters:
+      - $ref: '#/components/parameters/AssignmentId'
+    get:
+      operationId: adminGetAssignment
+      tags: [Admin]
+      x-rbac: ADMIN or HOD within the HOD's department.
+      summary: Get a faculty-course assignment
+      responses:
+        '200':
+          description: Assignment detail
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AssignmentResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    patch:
+      operationId: adminUpdateAssignment
+      tags: [Admin]
+      x-rbac: ADMIN or HOD within the HOD's department; successful mutation is written to the audit log.
+      summary: Update a faculty-course assignment
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AssignmentUpdate'
+      responses:
+        '200':
+          description: Assignment updated
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AssignmentResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+    delete:
+      operationId: adminDeleteAssignment
+      tags: [Admin]
+      x-rbac: ADMIN or HOD within the HOD's department; successful mutation is written to the audit log.
+      summary: Delete a faculty-course assignment when no scheme depends on it
+      responses:
+        '200':
+          description: Assignment deleted
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MessageResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+  /admin/audit-logs:
+    get:
+      operationId: adminListAuditLogs
+      tags: [Admin]
+      x-rbac: ADMIN; read-only.
+      summary: Search audit log entries
+      parameters:
+        - name: actorId
+          in: query
+          schema:
+            type: string
+            format: uuid
+        - name: action
+          in: query
+          schema:
+            type: string
+        - name: entityType
+          in: query
+          schema:
+            type: string
+        - name: entityId
+          in: query
+          schema:
+            type: string
+            format: uuid
+        - name: from
+          in: query
+          description: Inclusive RFC 3339 timestamp.
+          schema:
+            type: string
+            format: date-time
+        - name: to
+          in: query
+          description: Inclusive RFC 3339 timestamp.
+          schema:
+            type: string
+            format: date-time
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PageSize'
+        - name: sortBy
+          in: query
+          schema:
+            type: string
+            enum: [createdAt]
+            default: createdAt
+        - name: sortOrder
+          in: query
+          schema:
+            type: string
+            enum: [asc, desc]
+            default: desc
+      responses:
+        '200':
+          description: Audit log entries
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuditLogPage'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+  /academic-semesters:
+    get:
+      operationId: listAcademicSemesters
+      tags: [Academic Setup]
+      x-rbac: ADMIN or HOD; returns active semesters.
+      summary: List semesters available for academic setup
+      responses:
+        '200':
+          description: Active semesters
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+  /students:
+    get:
+      operationId: listStudents
+      tags: [Students]
+      x-rbac: ADMIN or HOD; HOD results are restricted to their department.
+      summary: List students for enrollment management
+      parameters:
+        - name: departmentId
+          in: query
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Student lookup records
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+  /department-faculty:
+    get:
+      operationId: listDepartmentFaculty
+      tags: [Academic Setup]
+      x-rbac: ADMIN or HOD; HOD results are restricted to their department.
+      summary: List faculty for course-assignment management
+      parameters:
+        - name: departmentId
+          in: query
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Faculty lookup records
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+  /program-outcomes:
+    get:
+      operationId: listProgramOutcomes
+      tags: [Academic Setup]
+      x-rbac: ADMIN, HOD in the owning department, or FACULTY with an assignment for the program/year.
+      summary: List program and program-specific outcomes
+      parameters:
+        - name: programId
+          in: query
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: academicYear
+          in: query
+          required: true
+          schema:
+            type: string
+            pattern: '^\d{4}-\d{4}$'
+      responses:
+        '200':
+          description: Outcomes configured for the program and academic year
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /admin/program-outcomes:
+    get:
+      operationId: adminListProgramOutcomes
+      tags: [Academic Setup]
+      x-rbac: ADMIN or HOD; HOD records are restricted to their department.
+      summary: List configured program outcomes
+      responses:
+        '200':
+          description: Paginated program outcomes
+    post:
+      operationId: adminCreateProgramOutcome
+      tags: [Academic Setup]
+      x-rbac: ADMIN or HOD; HOD may create outcomes only for programs in their department.
+      summary: Create a program or program-specific outcome
+      responses:
+        '201':
+          description: Created outcome
+  /admin/enrollments:
+    get:
+      operationId: adminListStudentEnrollments
+      tags: [Students]
+      x-rbac: ADMIN or HOD; HOD records are restricted to their department.
+      summary: List student course enrollments
+      responses:
+        '200':
+          description: Paginated enrollments
+    post:
+      operationId: adminCreateStudentEnrollment
+      tags: [Students]
+      x-rbac: ADMIN or HOD; HOD may enroll students only in courses in their department.
+      summary: Enroll a student in a course, semester, and academic year
+      responses:
+        '201':
+          description: Created enrollment
+  /documents:
+    get:
+      operationId: listAcademicDocuments
+      tags: [Documents]
+      x-rbac: Any authenticated role; results are restricted to the caller's access scope.
+      summary: List visible academic documents
+      parameters:
+        - name: documentType
+          in: query
+          schema:
+            type: string
+            enum: [SYLLABUS, REPORT, OTHER]
+        - $ref: '#/components/parameters/AcademicYear'
+        - name: courseId
+          in: query
+          schema:
+            type: string
+            format: uuid
+        - name: programId
+          in: query
+          schema:
+            type: string
+            format: uuid
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PageSize'
+      responses:
+        '200':
+          description: Visible documents and pagination
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+    post:
+      operationId: uploadAcademicDocument
+      tags: [Documents]
+      x-rbac: ADMIN, HOD in the document department, or FACULTY for an assigned course.
+      summary: Upload a PDF or DOCX academic document
+      parameters:
+        - name: academicYear
+          in: query
+          required: true
+          schema:
+            type: string
+            pattern: '^\d{4}-\d{4}$'
+        - name: documentType
+          in: query
+          required: true
+          schema:
+            type: string
+            enum: [SYLLABUS, REPORT, OTHER]
+        - name: title
+          in: query
+          required: true
+          schema:
+            type: string
+        - name: departmentId
+          in: query
+          schema:
+            type: string
+            format: uuid
+        - name: programId
+          in: query
+          schema:
+            type: string
+            format: uuid
+        - name: courseId
+          in: query
+          schema:
+            type: string
+            format: uuid
+        - name: semesterId
+          in: query
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [file]
+              properties:
+                file:
+                  type: string
+                  format: binary
+      responses:
+        '201':
+          description: Uploaded document metadata
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '413':
+          description: File exceeds the configured maximum size
+        '415':
+          description: Unsupported file content or type
+  /syllabus/latest:
+    get:
+      operationId: getLatestSyllabusForAssignment
+      tags: [Documents]
+      x-rbac: FACULTY; assignment must belong to the authenticated faculty member.
+      summary: Get the latest uploaded syllabus extraction for a course assignment
+      parameters:
+        - name: assignmentId
+          in: query
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Stored extracted syllabus for the exact course scope, live program outcome definitions, approved mappings from an approved scheme, and review-only mapping suggestions; null when no syllabus is uploaded
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [syllabus]
+                properties:
+                  syllabus:
+                    oneOf:
+                      - type: object
+                        required: [syllabusDocumentId, subjectCode, subjectTitle, objectives, courseOutcomes, units, programOutcomes, approvedMappings, suggestedMappings]
+                        properties:
+                          syllabusDocumentId:
+                            type: string
+                            format: uuid
+                          subjectCode:
+                            type: [string, 'null']
+                          subjectTitle:
+                            type: [string, 'null']
+                          objectives:
+                            type: array
+                            items:
+                              type: string
+                          courseOutcomes:
+                            type: array
+                            items:
+                              type: object
+                          units:
+                            type: array
+                            items:
+                              type: object
+                          programOutcomes:
+                            type: array
+                            items:
+                              type: object
+                              required: [id, code, description, outcomeType]
+                              properties:
+                                id:
+                                  type: string
+                                  format: uuid
+                                code:
+                                  type: string
+                                description:
+                                  type: string
+                                outcomeType:
+                                  type: string
+                          approvedMappings:
+                            type: array
+                            items:
+                              type: object
+                              description: Existing approved values only; suggestions are separate.
+                          suggestedMappings:
+                            type: array
+                            items:
+                              type: object
+                              description: Review-only mappings generated from the syllabus outcomes.
+                      - type: 'null'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          description: Assigned course was not found
+  /syllabus/extract:
+    post:
+      operationId: extractSyllabus
+      tags: [Documents]
+      x-rbac: FACULTY; assignment must belong to the authenticated faculty member.
+      summary: Extract review-only syllabus content and suggested CO–PO matches
+      parameters:
+        - name: assignmentId
+          in: query
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: documentId
+          in: query
+          required: false
+          description: Persist the extraction to this uploaded syllabus if it belongs to the assigned course, semester, and year.
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: false
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [file]
+              properties:
+                file:
+                  type: string
+                  format: binary
+      responses:
+        '200':
+          description: Extracted syllabus content; saved to the referenced document when documentId is supplied. Extracted mapping candidates remain review-only and are not approved.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [syllabus]
+                properties:
+                  syllabus:
+                    type: object
+                    properties:
+                      subjectCode:
+                        type: [string, 'null']
+                      subjectTitle:
+                        type: [string, 'null']
+                      objectives:
+                        type: array
+                        items:
+                          type: string
+                      course:
+                        type: object
+                        properties:
+                          id:
+                            type: string
+                            format: uuid
+                          code:
+                            type: string
+                          title:
+                            type: string
+                      courseCodeMatchesAssignment:
+                        type: boolean
+                      courseOutcomes:
+                        type: array
+                        items:
+                          type: object
+                          required: [code, description, source, official]
+                          properties:
+                            code:
+                              type: string
+                            description:
+                              type: string
+                            source:
+                              type: string
+                              enum: [DOCUMENT, SUGGESTED]
+                            official:
+                              type: boolean
+                              const: false
+                      units:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            number:
+                              type: integer
+                            title:
+                              type: string
+                            topics:
+                              type: array
+                              items:
+                                type: object
+                                properties:
+                                  title:
+                                    type: string
+                                  subtopics:
+                                    type: array
+                                    items:
+                                      type: string
+                      suggestedMappings:
+                        type: array
+                        items:
+                          type: object
+                          required: [courseOutcomeCode, programOutcomeId, programOutcomeCode, score, suggestedCorrelation, source, official]
+                          properties:
+                            courseOutcomeCode:
+                              type: string
+                            programOutcomeId:
+                              type: string
+                              format: uuid
+                            programOutcomeCode:
+                              type: string
+                            score:
+                              type: number
+                            suggestedCorrelation:
+                              type: integer
+                              minimum: 1
+                              maximum: 3
+                            source:
+                              type: string
+                              const: SUGGESTED
+                            official:
+                              type: boolean
+                              const: false
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '413':
+          description: File or extracted text exceeds the configured size limit
+        '415':
+          description: Unsupported file content or type
+        '422':
+          description: File could not be parsed or contains no extractable text
+  /documents/{documentId}:
+    parameters:
+      - name: documentId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+    patch:
+      operationId: updateAcademicDocument
+      tags: [Documents]
+      x-rbac: ADMIN or HOD in the document department.
+      summary: Update document metadata or publication status
+      responses:
+        '200':
+          description: Updated document
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    delete:
+      operationId: deleteAcademicDocument
+      tags: [Documents]
+      x-rbac: ADMIN or HOD in the document department.
+      summary: Delete an academic document
+      responses:
+        '200':
+          description: Document deleted
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /documents/{documentId}/download:
+    get:
+      operationId: downloadAcademicDocument
+      tags: [Documents]
+      x-rbac: Any authenticated role; students must be enrolled and the document must be published.
+      summary: Download an authorized academic document
+      parameters:
+        - name: documentId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Document file stream
+          content:
+            application/octet-stream:
+              schema:
+                type: string
+                format: binary
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+  parameters:
+    SchemeId:
+      name: schemeId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    AttachmentId:
+      name: attachmentId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    NotificationId:
+      name: notificationId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    UserId:
+      name: userId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    DepartmentId:
+      name: departmentId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    ProgramId:
+      name: programId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    SemesterId:
+      name: semesterId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    CourseId:
+      name: courseId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    AssignmentId:
+      name: assignmentId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    AcademicYear:
+      name: academicYear
+      in: query
+      schema:
+        type: string
+        pattern: '^\d{4}-\d{4}$'
+    SemesterNumber:
+      name: semester
+      in: query
+      schema:
+        type: integer
+        minimum: 1
+    Search:
+      name: search
+      in: query
+      description: Case-insensitive substring search across documented display fields.
+      schema:
+        type: string
+        maxLength: 200
+    Page:
+      name: page
+      in: query
+      description: One-based page number.
+      schema:
+        type: integer
+        minimum: 1
+        default: 1
+    PageSize:
+      name: pageSize
+      in: query
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 100
+        default: 20
+    SortOrder:
+      name: sortOrder
+      in: query
+      schema:
+        type: string
+        enum: [asc, desc]
+        default: desc
+  responses:
+    BadRequest:
+      description: Malformed request
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    Unauthorized:
+      description: Missing, expired, revoked, or invalid authentication
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    Forbidden:
+      description: Authenticated but not authorized for this role or resource scope
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    NotFound:
+      description: Resource does not exist or is outside the caller's permitted scope
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    Conflict:
+      description: Illegal state transition, locked resource, or uniqueness/reference conflict
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    ValidationError:
+      description: Input or business-rule validation failed
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    RateLimited:
+      description: Login rate limit exceeded
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    PayloadTooLarge:
+      description: Upload exceeds 10 MiB
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    UnsupportedMediaType:
+      description: File content or extension is not an allowed PDF or DOCX type
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+  schemas:
+    Error:
+      type: object
+      required: [code, message]
+      properties:
+        code:
+          type: string
+        message:
+          type: string
+        fieldErrors:
+          type: array
+          items:
+            $ref: '#/components/schemas/FieldError'
+    FieldError:
+      type: object
+      required: [field, code, message]
+      properties:
+        field:
+          type: string
+        code:
+          type: string
+        message:
+          type: string
+    UserRole:
+      type: string
+      enum: [ADMIN, FACULTY, STUDENT]
+    SchemeStatus:
+      type: string
+      enum: [DRAFT, SUBMITTED, UNDER_REVIEW, APPROVED, RETURNED_FOR_CORRECTION]
+    TeachingMethod:
+      type: string
+      description: Controlled teaching-method vocabulary.
+      enum:
+        - LECTURE
+        - DISCUSSION
+        - DEMONSTRATION
+        - PRACTICAL
+        - GROUP_WORK
+        - PROJECT_BASED
+        - FLIPPED_CLASSROOM
+        - CASE_STUDY
+        - OTHER
+    ValidationRuleCode:
+      type: string
+      enum:
+        - HOURS_MISMATCH
+        - MARKS_MISMATCH
+        - UNIT_WITHOUT_COURSE_OUTCOME
+        - COURSE_OUTCOME_NOT_COVERED
+        - UNIT_NOT_ASSESSED
+        - INVALID_WEEK_RANGE
+    ValidationSeverity:
+      type: string
+      enum: [BLOCKING, WARNING]
+    LoginRequest:
+      type: object
+      additionalProperties: false
+      required: [email, password]
+      properties:
+        email:
+          type: string
+          format: email
+        password:
+          type: string
+          minLength: 1
+          writeOnly: true
+    AuthUser:
+      type: object
+      required: [id, email, fullName, role]
+      properties:
+        id:
+          type: string
+          format: uuid
+        email:
+          type: string
+          format: email
+        fullName:
+          type: string
+        role:
+          $ref: '#/components/schemas/UserRole'
+        departmentId:
+          type: [string, 'null']
+          format: uuid
+    LoginResponse:
+      type: object
+      required: [accessToken, tokenType, expiresAt, user]
+      properties:
+        accessToken:
+          type: string
+        tokenType:
+          type: string
+          const: Bearer
+        expiresAt:
+          type: string
+          format: date-time
+        user:
+          $ref: '#/components/schemas/AuthUser'
+    AuthMeResponse:
+      type: object
+      required: [user]
+      properties:
+        user:
+          $ref: '#/components/schemas/AuthUser'
+    MessageResponse:
+      type: object
+      required: [message]
+      properties:
+        message:
+          type: string
+    PageMeta:
+      type: object
+      required: [page, pageSize, totalItems, totalPages]
+      properties:
+        page:
+          type: integer
+          minimum: 1
+        pageSize:
+          type: integer
+          minimum: 1
+          maximum: 100
+        totalItems:
+          type: integer
+          minimum: 0
+        totalPages:
+          type: integer
+          minimum: 0
+    CourseFacts:
+      type: object
+      required: [id, code, title, program, academicYear, semester, credits, lectureHours, tutorialHours, practicalHours, plannedHours, totalAssessmentMarks, weekCount]
+      properties:
+        id:
+          type: string
+          format: uuid
+        code:
+          type: string
+        title:
+          type: string
+        program:
+          type: string
+        academicYear:
+          type: string
+        semester:
+          type: integer
+          minimum: 1
+        credits:
+          type: number
+          minimum: 0
+        lectureHours:
+          type: number
+          minimum: 0
+        tutorialHours:
+          type: number
+          minimum: 0
+        practicalHours:
+          type: number
+          minimum: 0
+        plannedHours:
+          type: number
+          minimum: 0
+        totalAssessmentMarks:
+          type: number
+          minimum: 0
+        weekCount:
+          type: integer
+          minimum: 1
+    CourseAssignment:
+      allOf:
+        - $ref: '#/components/schemas/CourseFacts'
+        - type: object
+          required: [assignmentId]
+          properties:
+            assignmentId:
+              type: string
+              format: uuid
+    AssignmentPage:
+      type: object
+      required: [items, pagination]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/CourseAssignment'
+        pagination:
+          $ref: '#/components/schemas/PageMeta'
+    CourseOutcomeInput:
+      type: object
+      additionalProperties: false
+      required: [code, description]
+      properties:
+        id:
+          type: string
+          format: uuid
+        code:
+          type: string
+          minLength: 1
+          maxLength: 20
+        description:
+          type: string
+          minLength: 1
+          maxLength: 2000
+    UnitTopicInput:
+      type: object
+      additionalProperties: false
+      required: [name, hours, method, courseOutcomeIds]
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+          minLength: 1
+          maxLength: 300
+        hours:
+          type: number
+          exclusiveMinimum: 0
+        method:
+          $ref: '#/components/schemas/TeachingMethod'
+        courseOutcomeIds:
+          type: array
+          uniqueItems: true
+          items:
+            type: string
+            format: uuid
+    SchemeUnitInput:
+      type: object
+      additionalProperties: false
+      required: [unitNumber, title, startWeek, endWeek, topics]
+      properties:
+        id:
+          type: string
+          format: uuid
+        unitNumber:
+          type: integer
+          minimum: 1
+        title:
+          type: string
+          minLength: 1
+          maxLength: 300
+        startWeek:
+          type: integer
+          minimum: 1
+        endWeek:
+          type: integer
+          minimum: 1
+        topics:
+          type: array
+          items:
+            $ref: '#/components/schemas/UnitTopicInput'
+    AssessmentSubcomponentInput:
+      type: object
+      additionalProperties: false
+      required: [title, description, marks]
+      properties:
+        id:
+          type: string
+          format: uuid
+        title:
+          type: string
+          minLength: 1
+          maxLength: 300
+        description:
+          type: string
+          minLength: 1
+          maxLength: 5000
+        marks:
+          type: number
+          minimum: 0
+    TeachingMethodologyInput:
+      type: object
+      additionalProperties: false
+      required: [methodology, description]
+      properties:
+        id:
+          type: string
+          format: uuid
+        methodology:
+          type: string
+          minLength: 1
+          maxLength: 300
+        description:
+          type: string
+          minLength: 1
+          maxLength: 5000
+    AssessmentInput:
+      type: object
+      additionalProperties: false
+      required: [title, componentType, maxMarks, unitIds]
+      properties:
+        id:
+          type: string
+          format: uuid
+        title:
+          type: string
+          minLength: 1
+          maxLength: 300
+          description: Assessment activity or evaluation pattern.
+        componentType:
+          type: string
+          minLength: 1
+          maxLength: 100
+        classification:
+          type: string
+          enum: [E, I, P]
+          description: Optional component class (External, Internal, or Practical).
+        maxMarks:
+          type: number
+          exclusiveMinimum: 0
+          description: Original maximum marks; when subcomponents are present, the server derives this from their marks.
+        normalizedMarks:
+          type: number
+          minimum: 0
+          readOnly: true
+          description: Server-calculated proportional share of the standardized 100-mark total.
+        unitIds:
+          type: array
+          uniqueItems: true
+          items:
+            type: string
+            format: uuid
+        subcomponents:
+          type: array
+          description: Optional child activities; their marks determine the parent component total.
+          items:
+            $ref: '#/components/schemas/AssessmentSubcomponentInput'
+    SchemeContent:
+      type: object
+      properties:
+        teachingMethodologies:
+          type: array
+          items:
+            $ref: '#/components/schemas/TeachingMethodologyInput'
+        courseOutcomes:
+          type: array
+          items:
+            allOf:
+              - $ref: '#/components/schemas/CourseOutcomeInput'
+              - type: object
+                properties:
+                  id:
+                    type: string
+                    format: uuid
+        units:
+          type: array
+          items:
+            allOf:
+              - $ref: '#/components/schemas/SchemeUnitInput'
+              - type: object
+                properties:
+                  id:
+                    type: string
+                    format: uuid
+                  topics:
+                    type: array
+                    items:
+                      allOf:
+                        - $ref: '#/components/schemas/UnitTopicInput'
+                        - type: object
+                          properties:
+                            id:
+                              type: string
+                              format: uuid
+        assessments:
+          type: array
+          items:
+            allOf:
+              - $ref: '#/components/schemas/AssessmentInput'
+              - type: object
+                properties:
+                  id:
+                    type: string
+                    format: uuid
+        references:
+          type: array
+          items:
+            type: string
+            maxLength: 2000
+        notesToHod:
+          type: string
+          maxLength: 10000
+    CreateSchemeRequest:
+      type: object
+      additionalProperties: false
+      required: [assignmentId]
+      properties:
+        assignmentId:
+          type: string
+          format: uuid
+    UpdateSchemeRequest:
+      allOf:
+        - $ref: '#/components/schemas/SchemeContent'
+      description: At least one property must be supplied. IDs in nested records are server-issued.
+    Scheme:
+      allOf:
+        - $ref: '#/components/schemas/SchemeContent'
+        - type: object
+          required: [id, assignmentId, faculty, departmentId, course, status, currentVersion, isLocked, signatures, createdAt, updatedAt]
+          properties:
+            id:
+              type: string
+              format: uuid
+            assignmentId:
+              type: string
+              format: uuid
+            faculty:
+              $ref: '#/components/schemas/AuthUser'
+            departmentId:
+              type: string
+              format: uuid
+            course:
+              $ref: '#/components/schemas/CourseFacts'
+            status:
+              $ref: '#/components/schemas/SchemeStatus'
+            currentVersion:
+              type: integer
+              minimum: 0
+            isLocked:
+              type: boolean
+            attachment:
+              oneOf:
+                - $ref: '#/components/schemas/Attachment'
+                - type: 'null'
+            signatures:
+              type: array
+              items:
+                $ref: '#/components/schemas/SchemeSignature'
+            createdAt:
+              type: string
+              format: date-time
+            updatedAt:
+              type: string
+              format: date-time
+            approvedAt:
+              type: [string, 'null']
+              format: date-time
+            approvedBy:
+              oneOf:
+                - $ref: '#/components/schemas/AuthUser'
+                - type: 'null'
+    SchemeResponse:
+      type: object
+      required: [scheme]
+      properties:
+        scheme:
+          $ref: '#/components/schemas/Scheme'
+    SchemePage:
+      type: object
+      required: [items, pagination]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/Scheme'
+        pagination:
+          $ref: '#/components/schemas/PageMeta'
+    ReviewDecisionRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        comment:
+          type: string
+          maxLength: 10000
+      description: |
+        Return requires comment to contain at least one non-whitespace character.
+        Approve accepts an omitted, empty, or non-empty comment.
+    ValidationRuleResult:
+      type: object
+      required: [code, severity, passed, message]
+      properties:
+        code:
+          $ref: '#/components/schemas/ValidationRuleCode'
+        severity:
+          $ref: '#/components/schemas/ValidationSeverity'
+        passed:
+          type: boolean
+        message:
+          type: string
+        fieldPath:
+          type: string
+    ValidationResponse:
+      type: object
+      required: [isValid, rules]
+      properties:
+        isValid:
+          type: boolean
+          description: True only when there are no failed BLOCKING rules.
+        rules:
+          type: array
+          items:
+            $ref: '#/components/schemas/ValidationRuleResult'
+    VersionSummary:
+      type: object
+      required: [versionNumber, submittedAt, submittedBy, statusAtSnapshot]
+      properties:
+        versionNumber:
+          type: integer
+          minimum: 1
+        submittedAt:
+          type: string
+          format: date-time
+        submittedBy:
+          $ref: '#/components/schemas/AuthUser'
+        statusAtSnapshot:
+          $ref: '#/components/schemas/SchemeStatus'
+    VersionSnapshot:
+      allOf:
+        - $ref: '#/components/schemas/VersionSummary'
+        - type: object
+          required: [snapshot]
+          properties:
+            snapshot:
+              $ref: '#/components/schemas/SchemeContent'
+    VersionListResponse:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/VersionSummary'
+    VersionResponse:
+      type: object
+      required: [version]
+      properties:
+        version:
+          $ref: '#/components/schemas/VersionSnapshot'
+    DiffChange:
+      type: object
+      required: [path, kind]
+      properties:
+        path:
+          type: string
+        kind:
+          type: string
+          enum: [ADDED, REMOVED, CHANGED]
+        before: {}
+        after: {}
+    VersionDiffResponse:
+      type: object
+      required: [fromVersion, toVersion, changes]
+      properties:
+        fromVersion:
+          type: integer
+        toVersion:
+          type: integer
+        changes:
+          type: array
+          items:
+            $ref: '#/components/schemas/DiffChange'
+    AttachmentUploadRequest:
+      type: object
+      required: [file]
+      properties:
+        file:
+          type: string
+          format: binary
+          description: PDF or DOCX only; maximum 10 MiB (10,485,760 bytes).
+    Attachment:
+      type: object
+      required: [id, originalName, mediaType, sizeBytes, createdAt]
+      properties:
+        id:
+          type: string
+          format: uuid
+        originalName:
+          type: string
+        mediaType:
+          type: string
+          enum:
+            - application/pdf
+            - application/vnd.openxmlformats-officedocument.wordprocessingml.document
+        sizeBytes:
+          type: integer
+          minimum: 1
+          maximum: 10485760
+        createdAt:
+          type: string
+          format: date-time
+    AttachmentResponse:
+      type: object
+      required: [attachment]
+      properties:
+        attachment:
+          $ref: '#/components/schemas/Attachment'
+    SignatureUploadRequest:
+      type: object
+      required: [file]
+      properties:
+        file:
+          type: string
+          format: binary
+          description: PNG or JPEG only; maximum 2 MiB (2,097,152 bytes).
+    SchemeSignature:
+      type: object
+      required: [role, signerName, signedAt]
+      properties:
+        role:
+          type: string
+          enum: [FACULTY, HOD]
+        signerName:
+          type: string
+        signedAt:
+          type: string
+          format: date-time
+    SignatureResponse:
+      type: object
+      required: [signature]
+      properties:
+        signature:
+          $ref: '#/components/schemas/SchemeSignature'
+    SchemeComment:
+      type: object
+      required: [id, schemeId, author, action, comment, createdAt]
+      properties:
+        id:
+          type: string
+          format: uuid
+        schemeId:
+          type: string
+          format: uuid
+        versionNumber:
+          type: [integer, 'null']
+          minimum: 1
+        author:
+          $ref: '#/components/schemas/AuthUser'
+        action:
+          type: string
+          enum: [RETURNED, APPROVED]
+        comment:
+          type: string
+        createdAt:
+          type: string
+          format: date-time
+    CommentListResponse:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/SchemeComment'
+    StatusCounts:
+      type: object
+      required: [DRAFT, SUBMITTED, UNDER_REVIEW, APPROVED, RETURNED_FOR_CORRECTION]
+      properties:
+        DRAFT:
+          type: integer
+          minimum: 0
+        SUBMITTED:
+          type: integer
+          minimum: 0
+        UNDER_REVIEW:
+          type: integer
+          minimum: 0
+        APPROVED:
+          type: integer
+          minimum: 0
+        RETURNED_FOR_CORRECTION:
+          type: integer
+          minimum: 0
+    FacultyDashboardResponse:
+      type: object
+      required: [counts, recentSchemes]
+      properties:
+        counts:
+          $ref: '#/components/schemas/StatusCounts'
+        recentSchemes:
+          type: array
+          items:
+            $ref: '#/components/schemas/Scheme'
+    FacultyPendingCount:
+      type: object
+      required: [faculty, count]
+      properties:
+        faculty:
+          $ref: '#/components/schemas/AuthUser'
+        count:
+          type: integer
+          minimum: 0
+    HodDashboardResponse:
+      type: object
+      required: [counts, facultyPending, pendingSchemes]
+      properties:
+        counts:
+          $ref: '#/components/schemas/StatusCounts'
+        facultyPending:
+          type: array
+          items:
+            $ref: '#/components/schemas/FacultyPendingCount'
+        pendingSchemes:
+          type: array
+          description: SUBMITTED and UNDER_REVIEW schemes, ordered oldest submission first.
+          items:
+            $ref: '#/components/schemas/HodPendingScheme'
+    HodPendingScheme:
+      allOf:
+        - $ref: '#/components/schemas/Scheme'
+        - type: object
+          required: [waitingDays]
+          properties:
+            waitingDays:
+              type: integer
+              minimum: 0
+    Notification:
+      type: object
+      required: [id, title, message, type, isRead, createdAt]
+      properties:
+        id:
+          type: string
+          format: uuid
+        title:
+          type: string
+        message:
+          type: string
+        type:
+          type: string
+          enum: [SCHEME_SUBMITTED, SCHEME_RETURNED, SCHEME_APPROVED]
+        link:
+          type: [string, 'null']
+        isRead:
+          type: boolean
+        createdAt:
+          type: string
+          format: date-time
+    NotificationResponse:
+      type: object
+      required: [notification]
+      properties:
+        notification:
+          $ref: '#/components/schemas/Notification'
+    NotificationPage:
+      type: object
+      required: [items, pagination]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/Notification'
+        pagination:
+          $ref: '#/components/schemas/PageMeta'
+    UnreadCountResponse:
+      type: object
+      required: [count]
+      properties:
+        count:
+          type: integer
+          minimum: 0
+    User:
+      type: object
+      required: [id, email, fullName, role, isActive, createdAt, updatedAt]
+      properties:
+        id:
+          type: string
+          format: uuid
+        email:
+          type: string
+          format: email
+        fullName:
+          type: string
+        role:
+          $ref: '#/components/schemas/UserRole'
+        departmentId:
+          type: [string, 'null']
+          format: uuid
+        isActive:
+          type: boolean
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+    CreateUserRequest:
+      type: object
+      additionalProperties: false
+      required: [email, fullName, role, temporaryPassword]
+      properties:
+        email:
+          type: string
+          format: email
+        fullName:
+          type: string
+          minLength: 1
+          maxLength: 200
+        role:
+          $ref: '#/components/schemas/UserRole'
+        departmentId:
+          type: [string, 'null']
+          format: uuid
+        temporaryPassword:
+          type: string
+          minLength: 12
+          writeOnly: true
+    UpdateUserRequest:
+      type: object
+      minProperties: 1
+      additionalProperties: false
+      properties:
+        email:
+          type: string
+          format: email
+        fullName:
+          type: string
+          minLength: 1
+          maxLength: 200
+        role:
+          $ref: '#/components/schemas/UserRole'
+        departmentId:
+          type: [string, 'null']
+          format: uuid
+        isActive:
+          type: boolean
+    UserResponse:
+      type: object
+      required: [user]
+      properties:
+        user:
+          $ref: '#/components/schemas/User'
+    UserPage:
+      type: object
+      required: [items, pagination]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/User'
+        pagination:
+          $ref: '#/components/schemas/PageMeta'
+    Department:
+      type: object
+      required: [id, code, name, createdAt, updatedAt]
+      properties:
+        id:
+          type: string
+          format: uuid
+        code:
+          type: string
+        name:
+          type: string
+        hodId:
+          type: [string, 'null']
+          format: uuid
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+    DepartmentWrite:
+      type: object
+      additionalProperties: false
+      required: [code, name]
+      properties:
+        code:
+          type: string
+          minLength: 1
+          maxLength: 20
+        name:
+          type: string
+          minLength: 1
+          maxLength: 200
+        hodId:
+          type: [string, 'null']
+          format: uuid
+    DepartmentUpdate:
+      type: object
+      additionalProperties: false
+      minProperties: 1
+      properties:
+        code:
+          type: string
+          minLength: 1
+          maxLength: 20
+        name:
+          type: string
+          minLength: 1
+          maxLength: 200
+        hodId:
+          type: [string, 'null']
+          format: uuid
+    DepartmentResponse:
+      type: object
+      required: [department]
+      properties:
+        department:
+          $ref: '#/components/schemas/Department'
+    DepartmentPage:
+      type: object
+      required: [items, pagination]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/Department'
+        pagination:
+          $ref: '#/components/schemas/PageMeta'
+    Program:
+      type: object
+      required: [id, code, name, degreeLevel, departmentId, createdAt, updatedAt]
+      properties:
+        id:
+          type: string
+          format: uuid
+        code:
+          type: string
+        name:
+          type: string
+        degreeLevel:
+          type: string
+          enum: [UG, PG, DIPLOMA]
+        departmentId:
+          type: string
+          format: uuid
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+    ProgramWrite:
+      type: object
+      additionalProperties: false
+      required: [code, name, degreeLevel, departmentId]
+      properties:
+        code:
+          type: string
+          minLength: 1
+          maxLength: 30
+        name:
+          type: string
+          minLength: 1
+          maxLength: 200
+        degreeLevel:
+          type: string
+          enum: [UG, PG, DIPLOMA]
+        departmentId:
+          type: string
+          format: uuid
+    ProgramUpdate:
+      type: object
+      additionalProperties: false
+      minProperties: 1
+      properties:
+        code:
+          type: string
+          minLength: 1
+          maxLength: 30
+        name:
+          type: string
+          minLength: 1
+          maxLength: 200
+        degreeLevel:
+          type: string
+          enum: [UG, PG, DIPLOMA]
+        departmentId:
+          type: string
+          format: uuid
+    ProgramResponse:
+      type: object
+      required: [program]
+      properties:
+        program:
+          $ref: '#/components/schemas/Program'
+    ProgramPage:
+      type: object
+      required: [items, pagination]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/Program'
+        pagination:
+          $ref: '#/components/schemas/PageMeta'
+    Semester:
+      type: object
+      required: [id, academicYear, semesterNumber, term, isActive, createdAt, updatedAt]
+      properties:
+        id:
+          type: string
+          format: uuid
+        academicYear:
+          type: string
+          pattern: '^\d{4}-\d{4}$'
+        semesterNumber:
+          type: integer
+          minimum: 1
+        term:
+          type: string
+          enum: [ODD, EVEN]
+        isActive:
+          type: boolean
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+    SemesterWrite:
+      type: object
+      additionalProperties: false
+      required: [academicYear, semesterNumber, term, isActive]
+      properties:
+        academicYear:
+          type: string
+          pattern: '^\d{4}-\d{4}$'
+        semesterNumber:
+          type: integer
+          minimum: 1
+        term:
+          type: string
+          enum: [ODD, EVEN]
+        isActive:
+          type: boolean
+    SemesterUpdate:
+      type: object
+      additionalProperties: false
+      minProperties: 1
+      properties:
+        academicYear:
+          type: string
+          pattern: '^\d{4}-\d{4}$'
+        semesterNumber:
+          type: integer
+          minimum: 1
+        term:
+          type: string
+          enum: [ODD, EVEN]
+        isActive:
+          type: boolean
+    SemesterResponse:
+      type: object
+      required: [semester]
+      properties:
+        semester:
+          $ref: '#/components/schemas/Semester'
+    SemesterPage:
+      type: object
+      required: [items, pagination]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/Semester'
+        pagination:
+          $ref: '#/components/schemas/PageMeta'
+    Course:
+      allOf:
+        - $ref: '#/components/schemas/CourseFacts'
+        - type: object
+          required: [departmentId, programId, createdAt, updatedAt]
+          properties:
+            departmentId:
+              type: string
+              format: uuid
+            programId:
+              type: string
+              format: uuid
+            createdAt:
+              type: string
+              format: date-time
+            updatedAt:
+              type: string
+              format: date-time
+    CourseWrite:
+      type: object
+      additionalProperties: false
+      required: [code, title, departmentId, programId, academicYear, semester, credits, lectureHours, tutorialHours, practicalHours, plannedHours, totalAssessmentMarks, weekCount]
+      properties:
+        code:
+          type: string
+          minLength: 1
+          maxLength: 30
+        title:
+          type: string
+          minLength: 1
+          maxLength: 300
+        departmentId:
+          type: string
+          format: uuid
+        programId:
+          type: string
+          format: uuid
+        academicYear:
+          type: string
+          pattern: '^\d{4}-\d{4}$'
+        semester:
+          type: integer
+          minimum: 1
+        credits:
+          type: number
+          minimum: 0
+        lectureHours:
+          type: number
+          minimum: 0
+        tutorialHours:
+          type: number
+          minimum: 0
+        practicalHours:
+          type: number
+          minimum: 0
+        plannedHours:
+          type: number
+          minimum: 0
+        totalAssessmentMarks:
+          type: number
+          minimum: 0
+        weekCount:
+          type: integer
+          minimum: 1
+    CourseUpdate:
+      type: object
+      additionalProperties: false
+      minProperties: 1
+      properties:
+        code:
+          type: string
+          minLength: 1
+          maxLength: 30
+        title:
+          type: string
+          minLength: 1
+          maxLength: 300
+        departmentId:
+          type: string
+          format: uuid
+        programId:
+          type: string
+          format: uuid
+        academicYear:
+          type: string
+          pattern: '^\d{4}-\d{4}$'
+        semester:
+          type: integer
+          minimum: 1
+        credits:
+          type: number
+          minimum: 0
+        lectureHours:
+          type: number
+          minimum: 0
+        tutorialHours:
+          type: number
+          minimum: 0
+        practicalHours:
+          type: number
+          minimum: 0
+        plannedHours:
+          type: number
+          minimum: 0
+        totalAssessmentMarks:
+          type: number
+          minimum: 0
+        weekCount:
+          type: integer
+          minimum: 1
+    CourseResponse:
+      type: object
+      required: [course]
+      properties:
+        course:
+          $ref: '#/components/schemas/Course'
+    CoursePage:
+      type: object
+      required: [items, pagination]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/Course'
+        pagination:
+          $ref: '#/components/schemas/PageMeta'
+    Assignment:
+      type: object
+      required: [id, facultyId, courseId, semesterId, academicYear, createdAt, updatedAt]
+      properties:
+        id:
+          type: string
+          format: uuid
+        facultyId:
+          type: string
+          format: uuid
+        courseId:
+          type: string
+          format: uuid
+        semesterId:
+          type: string
+          format: uuid
+        academicYear:
+          type: string
+          pattern: '^\d{4}-\d{4}$'
+        course:
+          $ref: '#/components/schemas/Course'
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+    AssignmentWrite:
+      type: object
+      additionalProperties: false
+      required: [facultyId, courseId, semesterId, academicYear]
+      properties:
+        facultyId:
+          type: string
+          format: uuid
+        courseId:
+          type: string
+          format: uuid
+        semesterId:
+          type: string
+          format: uuid
+        academicYear:
+          type: string
+          pattern: '^\d{4}-\d{4}$'
+    AssignmentUpdate:
+      type: object
+      additionalProperties: false
+      minProperties: 1
+      properties:
+        facultyId:
+          type: string
+          format: uuid
+        courseId:
+          type: string
+          format: uuid
+        semesterId:
+          type: string
+          format: uuid
+        academicYear:
+          type: string
+          pattern: '^\d{4}-\d{4}$'
+    AssignmentResponse:
+      type: object
+      required: [assignment]
+      properties:
+        assignment:
+          $ref: '#/components/schemas/Assignment'
+    AuditLogEntry:
+      type: object
+      required: [id, actorId, actorRole, action, entityType, entityId, createdAt]
+      properties:
+        id:
+          type: string
+          format: uuid
+        actorId:
+          type: string
+          format: uuid
+        actorRole:
+          $ref: '#/components/schemas/UserRole'
+        action:
+          type: string
+        entityType:
+          type: string
+        entityId:
+          type: string
+        before:
+          description: Structured JSON data before the mutation, when applicable.
+        after:
+          description: Structured JSON data after the mutation, when applicable.
+        createdAt:
+          type: string
+          format: date-time
+    AuditLogPage:
+      type: object
+      required: [items, pagination]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/AuditLogEntry'
+        pagination:
+          $ref: '#/components/schemas/PageMeta'
